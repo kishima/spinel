@@ -548,6 +548,7 @@ extern double sp_gc_ph_mk_roots, sp_gc_ph_mk_fibers,
               sp_gc_ph_mk_globals, sp_gc_ph_mk_scan;
 extern int sp_gc_ph_on;
 void sp_gc_collect(void);
+extern int sp_gc_full_next;   /* GC.start's: the next collection is a full one (sp_alloc.c) */
 #ifdef SP_THREADS
 /* Sweep one worker's young list on that worker (see sp_gc.c). Survivors come
    back as a local list for the collector to splice into the old heap. */

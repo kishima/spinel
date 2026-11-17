@@ -625,6 +625,10 @@ static void sp_str_retune(size_t before, size_t promoted) {
    string variants retune only their own threshold, matching the original
    per-heap inline collection so the single-threaded path stays byte-identical;
    _all retunes both since one stop-the-world sweeps both heaps. */
+/* Set by GC.start for the next collection: a full one, whatever the cadence
+   (sp_gc_collect clears it). Here, not in sp_gc.c, so the --gc=none archive
+   that names no collector still links GC.start. */
+int sp_gc_full_next = 0;
 void sp_gc_collect_retune(void) {
   /* the retune hook inside sp_gc_collect adjusts the object threshold */
   sp_gc_collect();
