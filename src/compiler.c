@@ -574,12 +574,24 @@ int comp_cmethod_in_chain(Compiler *c, int class_id, const char *name, int *def_
   return -1;
 }
 
+/* An attr_reader / attr_accessor declared by class `cid` itself (a reader is
+   copied down into every subclass by inherit_members, so the declaring class
+   is the one holding it whose parent does not). */
+static int declares_reader(Compiler *c, int cid, const char *name) {
+  if (!comp_is_reader(&c->classes[cid], name)) return 0;
+  int up = c->classes[cid].parent;
+  return up < 0 || !comp_is_reader(&c->classes[up], name);
+}
+
 int comp_method_in_chain(Compiler *c, int class_id, const char *name, int *def_class) {
   int start = class_id;
   name = comp_resolve_alias_at(c, class_id, name, &start);
   for (int cid = start; cid >= 0; cid = c->classes[cid].parent) {
     int mi = comp_method_in_class(c, cid, name);
     if (mi >= 0) { if (def_class) *def_class = cid; return mi; }
+    /* An attribute declared below an inherited def overrides it, as in CRuby:
+       the class answers through its reader, not the def further up. */
+    if (!name_is_plain_setter(name) && declares_reader(c, cid, name)) return -1;
   }
   return -1;
 }
