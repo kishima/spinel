@@ -7,6 +7,7 @@
 #
 #   estalloc_test       : S1 isolation + stats, S2 concurrency, S3 exhaustion
 #   estalloc_root_test  : S4 GC-root-stack overflow aborts cleanly
+#   estalloc_churn_test : S5 garbage that outgrows the pool is collected
 #   estalloc_test+ASan  : the above under AddressSanitizer with leak detection ON
 #
 # The two program shapes (rich, deep) go in separate binaries: two generated TUs
@@ -50,8 +51,27 @@ def rec(n)
 end
 puts rec(400)
 RB
+# churn: about 4 MB of short-lived strings, a few kept, in a 2 MB pool.
+cat > "$TMP/churn.rb" <<'RB'
+def sp_prog_entry_ruby
+  GC.start   # the collector claims its mark stack while the pool has room
+  keep = []
+  total = 0
+  i = 0
+  while i < 60000
+    s = "garbage string number #{i} padded out to some length"
+    total += s.length
+    keep << s if i % 1000 == 0
+    i += 1
+  end
+  puts total
+  puts keep.length
+end
+sp_prog_entry_ruby
+RB
 
 "$SP" --no-main --entry sp_prog_entry -o "$TMP/rich.c" "$TMP/rich.rb" >/dev/null 2>&1
+"$SP" --no-main --entry sp_prog_entry -o "$TMP/churn.c" "$TMP/churn.rb" >/dev/null 2>&1
 "$SP" --no-main --entry sp_prog_entry -o "$TMP/deep.c" "$TMP/deep.rb" >/dev/null 2>&1
 
 # estalloc.c and the generated TUs (the latter need the allocation override so
@@ -62,11 +82,14 @@ cc -c -O2 -w $MCFLAGS -I"$LIB" -I"$LIB/regexp" "$TMP/rich.c" -o "$TMP/rich.o" 2>
   || { echo "FAIL: rich.c compile"; tail -5 "$TMP/e.rich"; exit 1; }
 cc -c -O2 -w $MCFLAGS -I"$LIB" -I"$LIB/regexp" "$TMP/deep.c" -o "$TMP/deep.o" 2>"$TMP/e.deep" \
   || { echo "FAIL: deep.c compile"; tail -5 "$TMP/e.deep"; exit 1; }
+cc -c -O2 -w $MCFLAGS -I"$LIB" -I"$LIB/regexp" "$TMP/churn.c" -o "$TMP/churn.o" 2>"$TMP/e.churn" \
+  || { echo "FAIL: churn.c compile"; tail -5 "$TMP/e.churn"; exit 1; }
 
 # host objects (NOT overridden: they call est_* directly and never malloc).
 HOSTF="-O2 -w -DSP_MULTI_CTX -DESTALLOC_DEBUG -I$LIB -I$LIB/regexp -I$HERE"
 cc -c $HOSTF "$HERE/estalloc_test.c"      -o "$TMP/etest.o"  2>"$TMP/e.h1" || { echo "FAIL: estalloc_test.c"; tail "$TMP/e.h1"; exit 1; }
 cc -c $HOSTF "$HERE/estalloc_root_test.c" -o "$TMP/ertest.o" 2>"$TMP/e.h2" || { echo "FAIL: estalloc_root_test.c"; tail "$TMP/e.h2"; exit 1; }
+cc -c $HOSTF "$HERE/estalloc_churn_test.c" -o "$TMP/ectest.o" 2>"$TMP/e.h3" || { echo "FAIL: estalloc_churn_test.c"; tail "$TMP/e.h3"; exit 1; }
 
 run() { # <label> <binary>   (stdout is program noise; stderr carries diagnostics)
   "$2" >/dev/null 2>"$TMP/err"; local rc=$?
@@ -83,6 +106,11 @@ cc -O2 -w -I"$LIB" "$TMP/etest.o" "$TMP/rich.o" "$TMP/estalloc.o" "$MC" -lm -lcr
 cc -O2 -w -I"$LIB" "$TMP/ertest.o" "$TMP/deep.o" "$TMP/estalloc.o" "$MC" -lm -lcrypt -o "$TMP/ertest" \
   || { echo "FAIL: link estalloc_root_test"; fail=1; }
 [ -x "$TMP/ertest" ] && { run "estalloc_root_test" "$TMP/ertest" || fail=1; }
+
+# --- S5 -------------------------------------------------------------------
+cc -O2 -w -I"$LIB" "$TMP/ectest.o" "$TMP/churn.o" "$TMP/estalloc.o" "$MC" -lm -lcrypt -o "$TMP/ectest" \
+  || { echo "FAIL: link estalloc_churn_test"; fail=1; }
+[ -x "$TMP/ectest" ] && { run "estalloc_churn_test" "$TMP/ectest" || fail=1; }
 
 # --- S1/S2/S3 under AddressSanitizer + leak detection ---------------------
 # Built from source (the archive is not instrumented). Every runtime allocation
